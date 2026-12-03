@@ -1,0 +1,505 @@
+---
+title: "DATX 5805 & 6905 Term Project"
+author: "Anup Adhikari, Mary Afou, Rabin Sharma"
+date: "Fall 2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: false
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+# Packages needed (install once in the console if missing):
+# install.packages(c("ggplot2", "dplyr", "corrplot", "car", "lmtest", "gridExtra", "knitr"))
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.align = "center", fig.width = 7, fig.height = 4.5)
+
+library(ggplot2)
+library(dplyr)
+library(corrplot)
+library(car)
+library(lmtest)
+library(gridExtra)
+library(knitr)
+
+set.seed(123)   # makes the train/test split reproducible
+```
+
+## Executive Summary
+
+**Purpose.** This study investigates which academic and lifestyle factors are associated with a student's overall academic performance, and how accurately that performance can be predicted. The analysis uses the publicly available *Student Performance* dataset from Kaggle, which records 10,000 students on six variables. After removing 127 exact duplicate records, 9,873 observations remained. The response variable is the *Performance Index* (10 to 100), and the five explanatory variables are hours studied, previous scores, participation in extracurricular activities, sleep hours, and the number of sample question papers practiced.
+
+**Method.** We used a supervised learning approach based on ordinary least squares (OLS) regression. After exploratory data analysis (summary statistics, histograms, boxplots, scatterplots, and Pearson correlations), we fitted simple linear regressions for each predictor and a multiple linear regression using all five predictors. We checked the regression assumptions with residual plots and formal tests, then split the data into 80% training and 20% testing sets to compare the predictive accuracy of the simple and multiple models on unseen data.
+
+**Key findings.**
+
+- *Previous Scores* is by far the strongest predictor (correlation 0.915); on its own it explains about 84% of the variation in the Performance Index. *Hours Studied* is the second most important predictor (correlation 0.375, about 14% on its own).
+- The multiple regression model explains about 98.9% of the variation in performance (adjusted R-squared = 0.9887) with a residual standard error of about 2.04 index points. The overall F-test and all five individual t-tests are highly significant.
+- Holding the other variables constant, each additional hour studied is associated with about 2.85 more index points, each additional previous-score point with about 1.02 more points, each additional hour of sleep with about 0.48 more points, each additional practice paper with about 0.19 more points, and participation in extracurricular activities with about 0.62 more points.
+- The regression assumptions (linearity, constant variance, independence, and approximate normality of errors) are well satisfied, there is no multicollinearity (all VIF values are about 1), and there are no highly influential observations.
+- On the unseen test data the multiple model performed best by a wide margin (RMSE of about 2.02 versus about 7.83 for the best simple model), and the test results closely matched the training results, so there is no sign of overfitting.
+
+**Conclusion.** A multiple linear regression using the five available predictors predicts student performance very accurately, and the final model is used to generate predictions for three hypothetical students. Because the data are observational, these results describe statistical associations and should not be interpreted as proof that changing a habit will cause a change in performance.
+
+## Introduction
+
+### Background and context
+
+Academic performance is a central outcome in education. Students, parents, teachers, and institutions all want to understand why some students achieve higher results than others. Many factors can plausibly play a role, including how much a student studies, how well they have done in the past, how much they sleep, how much exam practice they get, and whether they take part in activities outside the classroom. Understanding which of these factors are most strongly associated with performance can help students decide how to spend their time and can help educators identify students who may need extra support.
+
+### Problem statement
+
+Although it is widely believed that study time, prior achievement, sleep, and practice all matter, it is less clear how large each factor's contribution is once the other factors are taken into account. For example, if two students have the same previous scores, how much extra performance is associated with an extra hour of study per day, or with an extra hour of sleep? A model that answers this question for all factors simultaneously is more informative than looking at each factor in isolation.
+
+### Project objectives
+
+The objectives of this project are to:
+
+1. Describe and explore the Student Performance dataset, including its distributions, relationships, and data quality.
+2. Measure the individual association between each explanatory variable and the Performance Index using simple linear regression and Pearson correlation.
+3. Build a multiple linear regression model that combines all five explanatory variables, and determine which variables contribute significantly while holding the others constant.
+4. Verify the regression assumptions with appropriate diagnostic checks.
+5. Compare the predictive accuracy of the simple and multiple models on unseen data using an 80/20 train/test split.
+6. Use the final model to predict the Performance Index for new students and quantify the uncertainty of those predictions.
+
+### Why this matters
+
+This topic matters to us as students ourselves. The results speak directly to everyday choices, such as whether to spend an extra hour studying or sleeping before an exam. The dataset is also well suited to the techniques covered in this course: it has a continuous response, a mix of numeric and categorical predictors, a large sample size, and clean data, which lets us focus on proper modelling and diagnostics.
+
+## Data Description
+
+### Data source and collection process
+
+The data come from the publicly available *Student Performance (Multiple Linear Regression)* dataset on Kaggle: <https://www.kaggle.com/datasets/nikhil7280/student-performance-multiple-linear-regression>. The data were not provided by the instructor. The dataset documentation does not describe in detail how the data were collected, and the very clean values and nearly uniform spread of the predictors suggest that the data may be simulated rather than gathered from a real school; we therefore treat the results as an illustration of the modelling process and not as definitive findings about real students.
+
+### Time period and sample size
+
+No time period is given in the source, so the period covered is unknown. The original file contains 10,000 observations (rows) and six variables (columns). Of these, 127 rows were exact duplicates and were removed during preprocessing, leaving 9,873 observations for analysis.
+
+### Target and predictor variables
+
+The **target (response) variable** is the *Performance Index*, a continuous measure of overall academic performance ranging from 10 to 100. There are five **predictor (explanatory) variables**: four quantitative integer variables (*Hours Studied*, *Previous Scores*, *Sleep Hours*, and *Sample Question Papers Practiced*) and one binary categorical variable (*Extracurricular Activities*, Yes/No). The table below summarizes the variables.
+
+The data file `Student_Performance.csv` must be in the same folder as this `.Rmd` file. The code below loads the data and shortens the variable names for easier use in code.
+
+```{r load-data}
+raw <- read.csv("Student_Performance.csv", check.names = FALSE)
+
+df <- raw %>%
+  rename(
+    Hours       = `Hours Studied`,
+    Previous    = `Previous Scores`,
+    Extra       = `Extracurricular Activities`,
+    Sleep       = `Sleep Hours`,
+    Papers      = `Sample Question Papers Practiced`,
+    Performance = `Performance Index`
+  )
+
+cat("Rows:", nrow(df), " Columns:", ncol(df), "\n")
+head(df)
+```
+
+### Variable summary table
+
+```{r variable-table}
+var_table <- data.frame(
+  Variable = c("Performance Index", "Hours Studied", "Previous Scores",
+               "Extracurricular Activities", "Sleep Hours",
+               "Sample Question Papers Practiced"),
+  `Name in code` = c("Performance", "Hours", "Previous", "Extra", "Sleep", "Papers"),
+  Role = c("Response", rep("Explanatory", 5)),
+  Type = c("Continuous", "Integer", "Integer", "Binary categorical (Yes/No)",
+           "Integer", "Integer"),
+  Range = c(paste(range(df$Performance), collapse = " to "),
+            paste(range(df$Hours), collapse = " to "),
+            paste(range(df$Previous), collapse = " to "),
+            "No / Yes",
+            paste(range(df$Sleep), collapse = " to "),
+            paste(range(df$Papers), collapse = " to ")),
+  check.names = FALSE
+)
+kable(var_table, caption = "Variables in the Student Performance dataset")
+```
+
+Descriptions of the variables:
+
+- **Performance Index** (response): overall academic performance of the student, from 10 to 100.
+- **Hours Studied**: average number of hours the student studies per day (1 to 9).
+- **Previous Scores**: the student's scores on previous tests (40 to 99).
+- **Extracurricular Activities**: whether the student participates in extracurricular activities (Yes/No).
+- **Sleep Hours**: average number of hours of sleep per day (4 to 9).
+- **Sample Question Papers Practiced**: number of practice exam papers completed (0 to 9).
+
+### Data quality and preprocessing
+
+We first checked for missing values and duplicate rows, then converted *Extracurricular Activities* to a 0/1 indicator variable (1 = Yes, 0 = No) so it can be used in the regression models. A Yes/No label version is kept for plots.
+
+```{r preprocessing}
+# Missing values
+missing_tbl <- data.frame(Variable = names(df), Missing = colSums(is.na(df)), row.names = NULL)
+kable(missing_tbl, caption = "Missing values per variable")
+
+# Duplicate rows
+n_dup <- sum(duplicated(df))
+cat("Duplicate rows found:", n_dup, "\n")
+df <- df[!duplicated(df), ]
+cat("Rows after removing duplicates:", nrow(df), "\n")
+
+# Keep a Yes/No label for plots, and a 0/1 indicator for modelling
+df$Extra_label <- df$Extra
+df$Extra <- ifelse(df$Extra == "Yes", 1, 0)
+
+kable(table(df$Extra_label), col.names = c("Extracurricular Activities", "Count"),
+      caption = "Participation in extracurricular activities")
+```
+
+There are no missing values in any variable, so no imputation or deletion of incomplete rows was needed. The 127 duplicate rows were removed so that no record is counted twice. After cleaning, 9,873 observations remain, and participation in extracurricular activities is split almost evenly (4,986 "No" and 4,887 "Yes"), so neither group is under-represented.
+
+## Exploratory Data Analysis (EDA)
+
+### Summary statistics
+
+```{r summary-stats}
+num_cols <- c("Hours", "Previous", "Sleep", "Papers", "Performance")
+summ <- data.frame(
+  Mean   = sapply(df[num_cols], mean),
+  SD     = sapply(df[num_cols], sd),
+  Min    = sapply(df[num_cols], min),
+  Q1     = sapply(df[num_cols], quantile, 0.25),
+  Median = sapply(df[num_cols], median),
+  Q3     = sapply(df[num_cols], quantile, 0.75),
+  Max    = sapply(df[num_cols], max)
+)
+kable(round(summ, 2), caption = "Summary statistics of the numeric variables")
+```
+
+The Performance Index has a mean of about 55.2 and a median of 55, which are nearly equal and indicate a symmetric distribution. Its standard deviation is about 19.2 points. The mean and median of every predictor are also close to each other, and all variables stay within their expected ranges (for example, hours studied from 1 to 9 and sleep from 4 to 9). Previous Scores average about 69.4 with a standard deviation of about 17.3.
+
+### Distributions
+
+```{r histograms, fig.height=6}
+make_hist <- function(var, title, bins) {
+  ggplot(df, aes(x = .data[[var]])) +
+    geom_histogram(bins = bins, fill = "steelblue", color = "white") +
+    labs(title = title, x = var, y = "Count") +
+    theme_minimal()
+}
+
+grid.arrange(
+  make_hist("Performance", "Performance Index", 30),
+  make_hist("Hours", "Hours Studied", 9),
+  make_hist("Previous", "Previous Scores", 30),
+  make_hist("Sleep", "Sleep Hours", 6),
+  make_hist("Papers", "Sample Papers Practiced", 10),
+  ncol = 3
+)
+```
+
+The Performance Index histogram is symmetric and bell-shaped (its skewness is essentially zero), which is a favourable shape for linear regression. Previous Scores are spread fairly evenly across their range. The remaining predictors are integer valued, so their histograms show separate bars of roughly similar height: each value from 1 to 9 hours of study occurs in about 1,070 to 1,130 students. No variable shows heavy skewness or unusual gaps.
+
+### Outlier detection: boxplots
+
+Boxplots flag potential outliers as points beyond 1.5 times the interquartile range from the quartiles. We also compare performance across extracurricular participation.
+
+```{r boxplots, fig.height=6}
+par(mfrow = c(2, 3))
+boxplot(df$Performance, main = "Performance Index", col = "lightblue")
+boxplot(df$Hours,       main = "Hours Studied",     col = "lightblue")
+boxplot(df$Previous,    main = "Previous Scores",   col = "lightblue")
+boxplot(df$Sleep,       main = "Sleep Hours",       col = "lightblue")
+boxplot(df$Papers,      main = "Papers Practiced",  col = "lightblue")
+par(mfrow = c(1, 1))
+```
+
+```{r boxplot-extra}
+ggplot(df, aes(x = Extra_label, y = Performance, fill = Extra_label)) +
+  geom_boxplot(show.legend = FALSE) +
+  labs(title = "Performance Index by Extracurricular Activities",
+       x = "Extracurricular Activities", y = "Performance Index") +
+  theme_minimal()
+```
+
+None of the numeric variables has any points flagged as outliers by the boxplot rule, so no observations needed to be removed. Students who participate in extracurricular activities have a mean Performance Index of about 55.7, compared with about 54.7 for those who do not. The two boxplots look very similar, so this difference is small relative to the spread of performance.
+
+### Relationships with the response: scatterplots
+
+```{r scatterplots, fig.height=7}
+make_scatter <- function(xvar) {
+  ggplot(df, aes(x = .data[[xvar]], y = Performance)) +
+    geom_jitter(alpha = 0.15, width = 0.2, color = "steelblue") +
+    geom_smooth(method = "lm", formula = y ~ x, color = "red") +
+    labs(title = paste("Performance vs", xvar), x = xvar, y = "Performance Index") +
+    theme_minimal()
+}
+
+grid.arrange(make_scatter("Hours"), make_scatter("Previous"),
+             make_scatter("Sleep"), make_scatter("Papers"), ncol = 2)
+```
+
+The scatterplots show that *Previous Scores* has a strong, tight, positive linear relationship with performance, and *Hours Studied* has a clear positive linear relationship with more scatter around the line. The fitted lines for *Sleep Hours* and *Sample Papers Practiced* rise only slightly, which indicates weak individual relationships. None of the plots shows curvature, so a linear model is appropriate. (Points were jittered slightly so that overlapping integer values are visible.)
+
+### Correlation analysis
+
+```{r correlation}
+cor_mat <- cor(df[, c("Hours", "Previous", "Extra", "Sleep", "Papers", "Performance")])
+kable(round(cor_mat, 3), caption = "Pearson correlation matrix (Extra coded 1 = Yes, 0 = No)")
+
+corrplot(cor_mat, method = "color", type = "upper",
+         addCoef.col = "black", tl.col = "black", tl.srt = 45,
+         number.cex = 0.8, mar = c(0, 0, 1, 0))
+```
+
+```{r correlation-tests}
+cor_tests <- do.call(rbind, lapply(c("Hours", "Previous", "Extra", "Sleep", "Papers"), function(v) {
+  ct <- cor.test(df[[v]], df$Performance)
+  data.frame(Predictor = v, r = unname(ct$estimate), p_value = ct$p.value)
+}))
+cor_tests$p_value <- format.pval(cor_tests$p_value, digits = 3, eps = 1e-16)
+kable(cor_tests, digits = 3, caption = "Pearson correlation of each predictor with Performance Index")
+```
+
+*Previous Scores* has a very strong positive correlation with the Performance Index (r = 0.915), and *Hours Studied* has a moderate positive correlation (r = 0.375). *Extracurricular Activities* (r = 0.026), *Sleep Hours* (r = 0.050), and *Sample Papers Practiced* (r = 0.043) have very weak correlations with performance; with almost 10,000 observations these small correlations are still statistically significant, but they are practically small. Importantly, the correlations *between* the predictors are all close to zero (the largest is about 0.024 in absolute value). This means the predictors carry largely separate information, so multicollinearity is not expected to be a problem.
+
+## Model Development
+
+### Simple linear regressions
+
+```{r simple-models}
+slr_models <- list(
+  Hours    = lm(Performance ~ Hours,    data = df),
+  Previous = lm(Performance ~ Previous, data = df),
+  Extra    = lm(Performance ~ Extra,    data = df),
+  Sleep    = lm(Performance ~ Sleep,    data = df),
+  Papers   = lm(Performance ~ Papers,   data = df)
+)
+
+slr_table <- data.frame(
+  Predictor = names(slr_models),
+  Slope     = sapply(slr_models, function(m) coef(m)[2]),
+  P_value   = sapply(slr_models, function(m) summary(m)$coefficients[2, 4]),
+  R_squared = sapply(slr_models, function(m) summary(m)$r.squared),
+  row.names = NULL
+)
+slr_table$P_value <- format.pval(slr_table$P_value, digits = 3, eps = 1e-16)
+kable(slr_table, digits = 4, caption = "Simple linear regression results (one predictor at a time)")
+```
+
+Each simple regression relates the Performance Index to one predictor alone. *Previous Scores* explains about 83.8% of the variation in performance by itself, with a slope of about 1.01 index points per previous-score point. *Hours Studied* explains about 14.1% (slope about 2.78 points per hour). The other three predictors are statistically significant on their own (p < 0.05) but each explains less than 0.3% of the variation, so used alone they are of little practical value. A single predictor therefore cannot reproduce the performance very well, which motivates combining them in a multiple regression.
+
+### Multiple linear regression (full data)
+
+The multiple regression model is
+
+$$\text{Performance} = \beta_0 + \beta_1\,\text{Hours} + \beta_2\,\text{Previous} + \beta_3\,\text{Extra} + \beta_4\,\text{Sleep} + \beta_5\,\text{Papers} + \varepsilon,$$
+
+where *Extra* equals 1 for students who participate in extracurricular activities and 0 otherwise. We test $H_0: \beta_j = 0$ for each coefficient with a t-test, and test $H_0: \beta_1 = \dots = \beta_5 = 0$ for the model as a whole with an F-test.
+
+```{r multiple-model}
+mlr <- lm(Performance ~ Hours + Previous + Extra + Sleep + Papers, data = df)
+summary(mlr)
+```
+
+```{r mlr-tables}
+kable(round(cbind(summary(mlr)$coefficients, confint(mlr)), 4),
+      caption = "Multiple regression coefficients with 95% confidence intervals")
+
+kable(round(anova(mlr), 2), caption = "ANOVA table (sequential sums of squares)")
+```
+
+**Interpretation.** The overall F-test is extremely significant (F is about 172,400 on 5 and 9,867 degrees of freedom, p < 2.2e-16), so the model explains performance significantly better than a model with no predictors. The model has an adjusted R-squared of 0.9887, meaning about 98.9% of the variation in the Performance Index is explained, and the residual standard error is about 2.04 points. All five predictors are significant at the 0.05 level (all p-values below 2e-16). Holding the other variables constant:
+
+- Each additional **hour studied** is associated with an increase of about **2.85** points in the Performance Index (95% CI: 2.84 to 2.87).
+- Each additional **previous-score point** is associated with an increase of about **1.02** points (95% CI: 1.016 to 1.021).
+- Students who participate in **extracurricular activities** score about **0.62** points higher on average than those who do not (95% CI: 0.54 to 0.70).
+- Each additional **hour of sleep** is associated with an increase of about **0.48** points (95% CI: 0.46 to 0.50).
+- Each additional **sample paper practiced** is associated with an increase of about **0.19** points (95% CI: 0.18 to 0.21).
+
+The intercept (about -34.07) is the predicted value when all predictors are zero. This is outside the range of the data (previous scores are at least 40), so it has no practical meaning on its own. Notice also that the coefficient for *Hours Studied* (2.85) is slightly larger than its simple-regression slope (2.78) because the multiple model removes the "noise" caused by the other variables; and that although the effects of extracurricular activities, sleep, and practice papers are statistically significant, they are small in practical terms compared with studying and previous scores. Because the sample is large, even small effects are detected with very high confidence.
+
+### Diagnostics
+
+#### Multicollinearity
+
+```{r vif}
+kable(data.frame(Predictor = names(vif(mlr)), VIF = round(vif(mlr), 3), row.names = NULL),
+      caption = "Variance inflation factors (values near 1 indicate no multicollinearity)")
+```
+
+All VIF values are about 1.00 (far below the usual warning thresholds of 5 or 10), so there is no multicollinearity and the coefficient estimates are stable. This agrees with the near-zero correlations among the predictors found in the EDA.
+
+#### Residual diagnostic plots
+
+```{r diagnostic-plots, fig.height=7}
+par(mfrow = c(2, 2))
+plot(mlr)
+par(mfrow = c(1, 1))
+```
+
+- **Residuals vs Fitted (linearity):** the residuals form a random, horizontal band around zero with no curve or pattern, so the linearity assumption is satisfied.
+- **Normal Q-Q (normality):** the points follow the diagonal line closely, including in the tails, so the residuals are approximately normally distributed.
+- **Scale-Location (constant variance):** the spread of the residuals is flat across the fitted values with no funnel shape, so the constant variance assumption is satisfied. (The residual standard deviation is about 2.0 in every fifth of the fitted-value range.)
+- **Residuals vs Leverage (influence):** no points come close to the Cook's distance contours, so there are no problematic influential observations.
+
+```{r residual-hist}
+ggplot(data.frame(res = resid(mlr)), aes(x = res)) +
+  geom_histogram(bins = 40, fill = "steelblue", color = "white") +
+  labs(title = "Histogram of Residuals", x = "Residual", y = "Count") +
+  theme_minimal()
+```
+
+The residual histogram is symmetric, bell-shaped, and centred at zero, which supports the normality assumption. Residuals range from about -8.6 to 8.8 points.
+
+#### Formal tests
+
+```{r formal-tests}
+set.seed(123)                                       # reproducible residual sample
+bp <- bptest(mlr)                                   # constant variance
+dw <- dwtest(mlr)                                   # independence of errors
+sw <- shapiro.test(sample(resid(mlr), 5000))        # normality (max 5000 values)
+
+tests_tbl <- data.frame(
+  Test = c("Breusch-Pagan (constant variance)", "Durbin-Watson (independence)",
+           "Shapiro-Wilk on 5000 residuals (normality)"),
+  Statistic = c(unname(bp$statistic), unname(dw$statistic), unname(sw$statistic)),
+  P_value = c(bp$p.value, dw$p.value, sw$p.value)
+)
+kable(tests_tbl, digits = 4, caption = "Formal assumption tests")
+```
+
+All three formal tests agree with the plots. The Breusch-Pagan test (p of about 0.85) gives no evidence of non-constant variance; the Durbin-Watson statistic is about 2.00 (p of about 0.56), indicating no autocorrelation in the errors; and the Shapiro-Wilk test on a random sample of 5,000 residuals (p of about 0.48) gives no evidence against normality. (The Shapiro-Wilk test accepts at most 5,000 values, which is why a random sample of the residuals is used.) Since none of the p-values is below 0.05, we do not reject any of the assumptions.
+
+#### Influential observations
+
+```{r influence}
+cooks <- cooks.distance(mlr)
+cat("Observations with Cook's D > 4/n:", sum(cooks > 4 / nrow(df)), "\n")
+cat("Largest Cook's D:", round(max(cooks), 5), "\n")
+
+plot(cooks, type = "h", main = "Cook's Distance", ylab = "Cook's D", xlab = "Observation")
+abline(h = 4 / nrow(df), col = "red", lty = 2)
+```
+
+A commonly used rough cutoff for Cook's distance is 4/n, and 485 observations (about 4.9%) exceed it, which is about what is expected in a large sample with many ordinary points and a continuous noise term. A much more meaningful check is that the largest Cook's distance is only about 0.002, far below the conventional threshold of 1, so no single observation has a meaningful influence on the fitted model. The largest leverage value (about 0.0012) is also essentially equal to the typical value 2p/n, so there are no high-leverage points either. Therefore no observations were removed.
+
+### Train/test comparison (80% / 20%)
+
+```{r train-test}
+set.seed(123)   # fixed seed so the split is reproducible
+n <- nrow(df)
+train_idx <- sample(seq_len(n), size = floor(0.8 * n))
+train <- df[train_idx, ]
+test  <- df[-train_idx, ]
+cat("Training rows:", nrow(train), "| Testing rows:", nrow(test), "\n")
+
+m_simple_hours <- lm(Performance ~ Hours,    data = train)
+m_simple_prev  <- lm(Performance ~ Previous, data = train)
+m_multiple     <- lm(Performance ~ Hours + Previous + Extra + Sleep + Papers, data = train)
+
+evaluate <- function(model, data, label, set) {
+  pred   <- predict(model, newdata = data)
+  actual <- data$Performance
+  data.frame(Model = label, Set = set,
+             RMSE = sqrt(mean((actual - pred)^2)),
+             MAE  = mean(abs(actual - pred)),
+             R2   = 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2))
+}
+
+results <- rbind(
+  evaluate(m_simple_hours, train, "Simple: Hours Studied",        "Train"),
+  evaluate(m_simple_hours, test,  "Simple: Hours Studied",        "Test"),
+  evaluate(m_simple_prev,  train, "Simple: Previous Scores",      "Train"),
+  evaluate(m_simple_prev,  test,  "Simple: Previous Scores",      "Test"),
+  evaluate(m_multiple,     train, "Multiple: all five predictors", "Train"),
+  evaluate(m_multiple,     test,  "Multiple: all five predictors", "Test")
+)
+kable(results, digits = 4, caption = "Model performance on training and testing data")
+```
+
+To judge how well the models predict new data, we fitted each model on the 80% training set (7,898 rows) and evaluated it on the unseen 20% test set (1,975 rows) using the root mean squared error (RMSE), mean absolute error (MAE), and R-squared. The multiple regression model clearly performs best: its test RMSE is about `r round(results$RMSE[results$Model == "Multiple: all five predictors" & results$Set == "Test"], 2)` index points, compared with about `r round(results$RMSE[results$Model == "Simple: Previous Scores" & results$Set == "Test"], 2)` for the best simple model (Previous Scores) and about `r round(results$RMSE[results$Model == "Simple: Hours Studied" & results$Set == "Test"], 2)` for Hours Studied. The multiple model's test R-squared is about `r round(results$R2[results$Model == "Multiple: all five predictors" & results$Set == "Test"], 3)`. Its training and testing errors are almost identical, so the model is not overfitting and should generalize well to new students.
+
+```{r actual-vs-pred}
+test$Predicted <- predict(m_multiple, newdata = test)
+
+ggplot(test, aes(x = Predicted, y = Performance)) +
+  geom_point(alpha = 0.3, color = "steelblue") +
+  geom_abline(intercept = 0, slope = 1, color = "red", linewidth = 1) +
+  labs(title = "Actual vs Predicted Performance Index (Test Set)",
+       x = "Predicted", y = "Actual") +
+  theme_minimal()
+```
+
+The test-set points lie tightly along the red 45-degree line (where predicted equals actual), which visually confirms the high predictive accuracy of the multiple model.
+
+### Final fitted model
+
+The final model is the multiple linear regression using all five predictors, fitted on the full (de-duplicated) dataset. We keep all five predictors because every one of them is statistically significant, there is no multicollinearity, and the diagnostics show that the model assumptions hold, so there is no reason to drop any variable. The fitted equation is printed below.
+
+```{r final-model}
+final_model <- mlr
+coefs <- coef(final_model)
+
+cat("Fitted equation:\n")
+cat(sprintf("Performance = %.4f + %.4f*Hours + %.4f*Previous + %.4f*Extra + %.4f*Sleep + %.4f*Papers\n",
+            coefs[1], coefs["Hours"], coefs["Previous"], coefs["Extra"],
+            coefs["Sleep"], coefs["Papers"]))
+cat(sprintf("Adjusted R-squared: %.4f | Residual standard error: %.3f\n",
+            summary(final_model)$adj.r.squared, summary(final_model)$sigma))
+```
+
+In words: starting from -34.07, the predicted Performance Index increases by about 2.85 for each hour studied, 1.02 for each previous-score point, 0.62 for participation in extracurricular activities, 0.48 for each hour of sleep, and 0.19 for each practice paper.
+
+### Predictions
+
+Predictions for three hypothetical students (`Extra` = 1 means participates in extracurricular activities). The prediction interval is the range expected for an individual student; the confidence interval is for the average student with those characteristics.
+
+```{r predictions}
+new_students <- data.frame(
+  Student  = c("A", "B", "C"),
+  Hours    = c(6, 3, 9),
+  Previous = c(75, 55, 90),
+  Extra    = c(1, 0, 1),
+  Sleep    = c(7, 5, 8),
+  Papers   = c(4, 1, 6)
+)
+
+pred_pi <- predict(final_model, newdata = new_students, interval = "prediction", level = 0.95)
+pred_ci <- predict(final_model, newdata = new_students, interval = "confidence", level = 0.95)
+
+pred_tbl <- cbind(new_students,
+                  Predicted = pred_pi[, "fit"],
+                  CI_lower = pred_ci[, "lwr"], CI_upper = pred_ci[, "upr"],
+                  PI_lower = pred_pi[, "lwr"], PI_upper = pred_pi[, "upr"])
+kable(pred_tbl, digits = 2, caption = "Predicted Performance Index with 95% intervals")
+```
+
+The three hypothetical students were chosen to represent a typical student, a weaker-preparation student, and a high-effort student, all within the range of the observed data (so no extrapolation is involved):
+
+- **Student A** (6 hours of study, previous score 75, participates in extracurriculars, 7 hours of sleep, 4 papers) has a predicted Performance Index of about **64.2**. We are 95% confident that an individual student with these characteristics would score between about 60.2 and 68.2.
+- **Student B** (3 hours of study, previous score 55, no extracurriculars, 5 hours of sleep, 1 paper) has a predicted Performance Index of about **33.1**, with a 95% prediction interval of about 29.1 to 37.1.
+- **Student C** (9 hours of study, previous score 90, participates in extracurriculars, 8 hours of sleep, 6 papers) has a predicted Performance Index of about **88.9**, with a 95% prediction interval of about 84.9 to 92.9.
+
+The confidence intervals for the *average* student with these characteristics are very narrow (less than about 0.3 points wide on each side) because the model is estimated from nearly 10,000 observations. The prediction intervals for an *individual* student are much wider (about plus or minus 4 points) because they also include the natural variation of individual students around the model, which is measured by the residual standard error of about 2.04. Since the Performance Index cannot exceed 100, predictions for students near the top of the scale should be interpreted with care.
+## Conclusions
+
+### Summary of results
+
+This study modelled the Performance Index of 9,873 students (after removing 127 duplicate records) using five explanatory variables. The data were clean, with no missing values and no outliers, and the predictors were essentially uncorrelated with each other. Previous Scores was the dominant predictor, followed by Hours Studied; Sleep Hours, Sample Papers Practiced, and Extracurricular Activities each had a statistically significant but small effect. The final multiple linear regression model explains about 98.9% of the variation in performance with a residual standard error of about 2.04 points, passes all diagnostic checks (linearity, constant variance, independence, normality, no multicollinearity, no influential points), and predicts unseen test data almost as accurately as the data it was trained on. It reduces the prediction error from about 7.8 points for the best simple model to about 2.0 points, which shows the value of combining all predictors. Predictions for three hypothetical students, with 95% prediction intervals, illustrate how the model can be used in practice.
+
+### Limitations
+
+- **Observational data.** The data were not collected through a controlled experiment, so the coefficients describe associations, not causal effects. For example, we cannot conclude that giving a student an extra hour of sleep will raise their performance by 0.48 points.
+- **Source and realism of the data.** The collection process, time period, and population are not documented, and the very regular structure of the data suggests it may be simulated. Results may therefore not generalize to real students or other schools.
+- **Limited set of variables.** Only five variables are available. Important factors such as motivation, teaching quality, attendance, family background, or health are not included. The extremely high R-squared is unusual for real educational data, which typically has far more unexplained variation.
+- **Statistical versus practical significance.** With nearly 10,000 observations, even very small effects (such as extracurricular activities) are statistically significant, and they should not be over-interpreted.
+- **Bounded response and limited predictor ranges.** The Performance Index is limited to between 10 and 100, so a linear model can in principle predict values outside that range, and the model should only be used for predictions within the observed predictor ranges (for example, 1 to 9 hours of study).
+- **Linear, additive model.** We assumed a straight-line relationship with no interactions between variables.
+
+### Possible further research
+
+- Test for interactions, for example whether the benefit of studying depends on previous scores, or whether sleep matters more for students who study many hours.
+- Compare the linear model with other approaches, such as regression trees, random forests, or regularized regression (ridge and lasso), and use cross-validation instead of a single train/test split.
+- Repeat the analysis with real data that include additional variables (for example, attendance, motivation, or socioeconomic factors) and a documented sampling process.
+- Study whether the results differ across subgroups of students.
+- Use a study design that supports causal conclusions, such as a randomized or quasi-experimental study of study habits or sleep.
